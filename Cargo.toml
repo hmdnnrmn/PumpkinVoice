@@ -6,6 +6,9 @@ authors = ["hmdnnrmn"]
 description = "Simple Voice Chat integration for PumpkinMC"
 license = "GPL-3.0"
 
+[workspace]
+members = ["pumpkin-voice-api"]
+
 [lib] 
 crate-type = ["cdylib"]
 
