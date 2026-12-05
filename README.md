@@ -9,6 +9,7 @@ This plugin implements the backend compatibility needed to host the [Simple Voic
 - **Dynamic Audio Categories**: Create custom audio categories via configuration to differentiate audio streams (e.g. Radio, Global Broadcast) with custom names and descriptions.
 - **Packet Rate Limiting**: Built-in protection against network flooding using a leaky-bucket limiter, with separate budgets for UDP voice traffic and TCP plugin messages.
 - **Permissions Support**: Fully respects the native PumpkinMC permission node trees, with cooldown-limited on-screen feedback when speaking or listening is denied.
+- **Addon API**: Other Pumpkin plugins can add soundproof zones, per-player speaking/listening positions, extra routes (public address, radio, relays between worlds), effects such as muffling, and runtime volume categories over plugin IPC — see [Addon API](#addon-api). Nothing changes until a plugin uses it.
 - **Translations**: A JSON translation registry discovered by file name — `en_us` and `zh_cn` ship built in, and admins can add or override any language from the plugin data folder without recompiling.
 - **Optimized Transport**: Connects entirely over UDP with lightweight `AES-128-GCM` encryption for optimal performance.
 
@@ -67,7 +68,7 @@ If you prefer to compile the plugin yourself or are contributing to development:
 4. **Run the Unit Tests** (optional)
    The test binary is a WASM component that imports the Pumpkin host interfaces, so it cannot be instantiated by a bare `wasmtime`. Run the pure-Rust logic tests on the host target instead:
    ```bash
-   cargo test --target x86_64-unknown-linux-gnu
+   cargo test --workspace --target x86_64-unknown-linux-gnu
    ```
 
 5. **Deploy the Executable**
@@ -103,6 +104,53 @@ Upstream registers the same five subcommands (`help`, `test`, `invite`, `join`, 
 
 ---
 
+## Addon API
+
+Other Pumpkin plugins can extend voice routing through plugin IPC
+(`send_ipc_message("pumpkin_voice", json)`), with JSON messages. The full
+specification, with every message, the exact routing semantics and worked
+examples, is in [`docs/ADDON_API.md`](docs/ADDON_API.md).
+
+| Primitive | Example use |
+| --------- | ----------- |
+| **Player overrides** — speak from / listen at another position (fixed or following a player), spectator-setting exemption, addon mute/deafen, distance multiplier | Spectators heard from their body; muting players during a cutscene |
+| **Zones** — isolation domains for proximity audio, with one-way flags, ceiling height and distance | Soundproof rooms, arenas, pocket dimensions |
+| **Routes** — "audio of A is also delivered to B" with selectors (player, zone, world, radius, group, boolean combinations), render mode (entity, locational, overhead, static), exact gain, priority, hop tag, exactly-once delivery | Public address, cross-world radio, relays through the walls of a pocket dimension |
+| **Effects** — low-pass, high-pass, gain with soft clip, Opus bandwidth cap, applied by a pure-Rust Opus transcode under a per-tick CPU budget | Muffled, underwater, telephone, megaphone |
+| **Volume categories** registered at runtime | A client volume slider for "Announcements" |
+| **Queries** — voice state of players, groups, server voice config | Status displays, setup decisions |
+
+Design points:
+
+- **No change when unused**: without addon state, the audio path is the
+  original code behind one atomic check — same packets, no extra host calls.
+- **Declarative and control-plane only**: plugins send state on change plus a
+  heartbeat; PumpkinVoice resolves positions per frame itself.
+- **Governed**: state is namespaced per calling plugin, bounded by limits,
+  expires without heartbeats, and can be restricted with
+  `[api] allowed_plugins`. Private group audio is never rerouted unless the
+  admin sets `allow_group_audio_routes = true`. `pumpkin_voice:speak` and
+  `pumpkin_voice:listen` are always enforced.
+
+Rust plugins can depend on the [`pumpkin-voice-api`](pumpkin-voice-api)
+crate in this repository for typed messages (MIT OR Apache-2.0):
+
+```toml
+pumpkin-voice-api = { git = "https://github.com/hmdnnrmn/PumpkinVoice", package = "pumpkin-voice-api" }
+```
+
+```rust
+use pumpkin_voice_api::*;
+let request = Request::set(State {
+    zones: vec![Zone::new("studio")],
+    players: vec![PlayerOverride::new(player).zone("studio")],
+    ..State::default()
+});
+// pumpkin_plugin_api::ipc::send_ipc_message(PLUGIN_NAME, &request.encode())
+```
+
+---
+
 ## Architecture
 
 This codebase acts as an extremely rapid buffer bridging Minecraft Plugin Messages (TCP) and the secure stream bounds (UDP/Datagram). 
@@ -115,6 +163,7 @@ lang/                  # Translation catalogs (en_us, zh_cn) — the source of t
 src/
 ├── commands/          # Brigadier command interfaces (/voicechat branch)
 ├── config/            # TOML layout, strict validation, and initial injection maps
+├── addon/             # Addon API: IPC store, routing planner, geometry, effects (pure, unit-tested)
 ├── handlers/          # Event interceptors (Player Join/Leave, GUI Custom Payloads, Visibility)
 ├── net/               # Networking logic
 │   ├── udp/           # UDP socket, cryptography, and packet handling
@@ -212,7 +261,7 @@ The plugin registers native permission nodes via `pumpkin_plugin_api::permission
 - `/voicechat test <target>` (admin connection ping test) and the `voicechat.admin` permission node (upstream's only other node besides `listen`/`speak`/`groups`)
 
 **Integrations & extensibility**
-- The addon/plugin API (`VoicechatServerApi`): 29 concrete event interfaces (18 of them server-side), audio channels (`Static` / `Locational` / `Entity`), `AudioPlayer`, Opus encoder/decoder, MP3 encoder/decoder, replaceable `VoicechatSocket` implementations, and runtime volume-category registration
+- Parts of the upstream Java addon API (`VoicechatServerApi`) that the [IPC addon API](#addon-api) does not cover: event subscriptions, managed (addon-created) groups, server-originated audio (`AudioPlayer`), MP3 encoder/decoder, and replaceable `VoicechatSocket` implementations. Audio channels (entity / locational / static placement), effects through Opus re-encoding, and runtime volume-category registration are available through the IPC API instead; see `docs/ADDON_API.md` §13 for what is reserved for later
 - PlaceholderAPI placeholders and ViaVersion compatibility layer
 - `use_natives` / `threaded_server_support` config options (not portable to WASM/Pumpkin — intentionally omitted)
 
@@ -305,8 +354,9 @@ Here is a breakdown of the standard `config.toml` structure dynamically dropped 
 | `allow_pings` | Whether to respond to UDP ping packets from clients. | `true` |
 | `broadcast_range` | Maximum range for audio broadcast. A negative value uses `max_voice_distance + 1`, matching upstream `getBroadcastRange`. | `-1.0` |
 | `categories` | Array of volume categories; see below. Optional `description`. | one `radio` entry |
+| `api` | Optional table for the [addon API](#addon-api): `enabled`, `allowed_plugins`, per-plugin limits, lease TTLs, `allow_group_audio_routes`, transcoding budget. Every key has a default; see `docs/ADDON_API.md` §9. | enabled, any plugin |
 
-Every field above is required except each category's `description`. Unknown or obsolete keys are rejected rather than ignored.
+Every field above is required except each category's `description` and the `[api]` table (added later, so existing files keep loading; unknown keys inside it are still rejected). Unknown or obsolete keys are rejected rather than ignored.
 
 ### Categories Configuration
 
@@ -320,6 +370,18 @@ description = "Global broadcast"
 ```
 
 `id` must match upstream's `^[a-z_]{1,16}$`; the name is limited to 16 UTF-16 code units and the description to 32767, exactly as upstream serializes them. Duplicate IDs are rejected. Upstream registers categories at runtime through the addon API and can attach a 16×16 RGBA icon per category; this plugin loads them from `config.toml` at startup and never sends an icon.
+
+---
+
+## Third-party code
+
+The effects of the addon API use [`opus-pure`](https://crates.io/crates/opus-pure)
+0.2.6, a pure-Rust port of libopus, under the BSD-3-Clause license:
+Copyright 2026 Stephen Berry; Copyright 2026 restsend.com; Copyright
+2001-2023 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin, Timothy B.
+Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding, Erik de Castro Lopo,
+Mozilla, Amazon. Its full license text is shipped with the crate
+(`LICENSE`); BSD-3-Clause is compatible with this project's GPL-3.0.
 
 ---
 

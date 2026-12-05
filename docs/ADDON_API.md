@@ -303,8 +303,9 @@ categories and the plugin name for runtime ones.
 
 ## 5. State schema
 
-Identifiers (`zone`, `route`, `effect` ids): 1–64 characters from
-`[a-z0-9_.:/-]`. UUIDs use the hyphenated form. Positions are `[x, y, z]`
+Identifiers (`zone`, `route`, `effect` ids): 1–64 printable ASCII
+characters without spaces (`!` to `~`, so `room:a`, `a>c` and `jar/3` are
+fine). UUIDs use the hyphenated form. Positions are `[x, y, z]`
 in blocks, finite. Distances and radii are finite and in `(0, 1_000_000]`.
 
 ### 5.1 Locator
@@ -576,8 +577,9 @@ A candidate for which a route's render mode yields no packet (wrong world, out
 of range, unresolvable position) is *not* served by that route and stays
 available to later routes.
 
-At most `api.max_deliveries_per_frame` packets are planned per frame;
-the rest are dropped (counted in debug logs).
+At most `api.max_deliveries_per_frame` packets (group, proximity and route
+packets together) are planned per frame while the API is active; the rest
+are dropped and counted in a debug log line.
 
 ### 6.6 Render modes and exact gain
 
@@ -760,17 +762,35 @@ who want to limit eavesdropping-capable plugins set `allowed_plugins`.
 
 ## 11. Performance
 
-- **Unused API:** one relaxed atomic load per microphone frame; otherwise the
-  pre-existing code runs.
+Measured on the Pumpkin nightly server (`0.2.2+26.3-26.63`, wasm32-wasip2,
+two connected fake clients, 250 frames per case; time from the decrypted
+microphone frame to the last packet sent, median / p90):
+
+| Case | Per frame |
+| --- | --- |
+| API unused (the original code path) | 98 µs / 152 µs |
+| API active, one overhead route | 125 µs / 240 µs |
+| API active, one effected route (muffle, narrowband, complexity 2) | 394 µs / 487 µs |
+| … of which decode + filter + encode | 247 µs / 290 µs |
+
+- **Unused API:** one relaxed atomic load per microphone frame and two per
+  tick; otherwise the pre-existing code runs (the two "unused" runs above,
+  before and after a `clear`, differ only by noise).
 - **Active API:** the frame planner runs on a per-frame snapshot. It makes the
   same per-receiver host calls as before (player, world, position), plus the
-  eye position for receivers and `follow` lookups when routes or overrides
-  need them, cached per frame. Selector evaluation is pure and bounded by the
-  limits above.
-- **IPC:** a `set` with a few hundred entries parses and compiles in well
-  under a millisecond; it makes no host calls.
-- **Transcoding:** see the measurements in the pull request and in
-  `src/addon/transcode.rs` (`benchmark_effected_stream`, ignored test).
+  eye position for receivers and `follow` lookups when routes or listening
+  overrides need them, cached per frame. Selector evaluation is pure and
+  bounded by the limits above.
+- **Transcoding:** one effected speaker costs about 50 × 0.25 ms = 12 ms of
+  CPU per second (≈ 0.6 ms per tick). The default budget of 3000 µs per tick
+  therefore covers roughly four or five simultaneously talking effected
+  speakers; beyond it, audio degrades to the un-effected route, never to
+  silence. Natively the same work takes about 90 µs per frame
+  (`benchmark_effected_stream`, an ignored test in `src/addon/transcode.rs`).
+- **IPC:** a `set` at the default maximum (1024 overrides, 256 zones, 256
+  routes, 106 KB of JSON) takes about 1.5 ms natively (`benchmark_full_set`
+  in `src/addon/tests.rs`); it makes no host calls. Use `patch` for
+  incremental changes.
 
 ## 12. Versioning policy
 
