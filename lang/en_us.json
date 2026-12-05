@@ -97,5 +97,12 @@
   "log.group.invalid_create": "Player %s tried to create a group with an invalid name or password",
   "log.group.gui_left": "Player %s left their voice group through the GUI",
   "voice.no_speak_permission": "You do not have permission to speak",
-  "voice.no_listen_permission": "You do not have permission to hear the voice chat"
+  "voice.no_listen_permission": "You do not have permission to hear the voice chat",
+  "error.config.invalid_api": "[api] %s is out of range, got %s",
+  "log.api.state_expired": "Addon API state of plugin %s expired (no heartbeat); its routes were removed",
+  "log.api.state_changed": "Addon API: plugin %s now has generation %s (%s zones, %s player overrides, %s routes)",
+  "log.api.state_cleared": "Addon API: plugin %s cleared its state",
+  "log.api.request_rejected": "Addon API request from plugin %s rejected: %s",
+  "log.api.deliveries_dropped": "Addon API: %s deliveries of one frame from %s were dropped (max_deliveries_per_frame)",
+  "log.api.transcode_degraded": "Addon API: transcoding budget exhausted; effects are temporarily skipped"
 }

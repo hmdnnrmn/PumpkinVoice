@@ -451,6 +451,7 @@ dependencies = [
  "aes-gcm",
  "bytes",
  "pumpkin-plugin-api",
+ "pumpkin-voice-api",
  "rand",
  "serde",
  "serde_json",

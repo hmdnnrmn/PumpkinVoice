@@ -1,3 +1,4 @@
+pub mod addon;
 pub mod commands;
 pub mod config;
 pub mod handlers;

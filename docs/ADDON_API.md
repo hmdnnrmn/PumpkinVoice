@@ -603,8 +603,8 @@ distance from §6.3), and `ear(R)` the listening ear position.
   `A` defaults to the speaker's mouth. Requires `world(A) = W_listen(R)`.
   With `δ = A − ear(R)`, `d = |δ|`: not delivered if `d > D_r`; otherwise the
   target gain is `G = g · (1 − d / D_r)` and the packet is
-  `LocationSound(C(R) + (δ/d) · D_r · (1 − G), D_r)` (when `d = 0` the source
-  is at the camera). For `g = 1` this is exactly the anchor translated into the
+  `LocationSound(C(R) + (δ/d) · D_r · (1 − G), D_r)` (when `d = 0` the direction
+  is straight up). For `g = 1` this is exactly the anchor translated into the
   listener's camera frame; for `g < 1` the direction stays true and the gain is
   exact. Locational routes never cross worlds: to bridge worlds, anchor the
   sound in the *listener's* world (see the radio example).
