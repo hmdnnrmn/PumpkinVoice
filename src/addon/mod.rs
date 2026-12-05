@@ -9,9 +9,11 @@
 //! flushed by the UDP task on the next tick.
 
 pub mod compile;
+pub mod dsp;
 pub mod geometry;
 pub mod plan;
 pub mod store;
+pub mod transcode;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -30,6 +32,9 @@ use crate::net::VolumeCategory;
 use crate::state::{GroupType, PlayerState, StateManager};
 use compile::CompiledTable;
 use store::{Context, Store};
+use transcode::{TranscodeSettings, Transcoder};
+
+const DEGRADED_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// A client-visible category change to broadcast on the next tick.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +71,8 @@ pub struct AddonApi {
     active: AtomicBool,
     /// Documents exist or category changes are queued: `tick` has work.
     pending: AtomicBool,
+    transcoder: Mutex<Transcoder>,
+    last_degraded_log: Mutex<Option<Instant>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -76,13 +83,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl AddonApi {
     #[must_use]
-    pub fn new(state_manager: Arc<StateManager>, _config: &VoicechatConfig) -> Self {
+    pub fn new(state_manager: Arc<StateManager>, config: &VoicechatConfig) -> Self {
         Self {
             state_manager,
             inner: Mutex::new(Inner::default()),
             table: RwLock::new(Arc::new(CompiledTable::default())),
             active: AtomicBool::new(false),
             pending: AtomicBool::new(false),
+            transcoder: Mutex::new(Transcoder::new(TranscodeSettings::from_config(config))),
+            last_degraded_log: Mutex::new(None),
         }
     }
 
@@ -103,6 +112,21 @@ impl AddonApi {
             .clone()
     }
 
+    /// Runs `f` with the transcoder. `f` must not call the host.
+    pub fn with_transcoder<R>(&self, f: impl FnOnce(&mut Transcoder) -> R) -> R {
+        f(&mut lock(&self.transcoder))
+    }
+
+    /// Rate-limits the "transcoding budget exhausted" log to once per 30 s.
+    pub fn should_log_degraded(&self, now: Instant) -> bool {
+        let mut last = lock(&self.last_degraded_log);
+        if last.is_some_and(|last| now.saturating_duration_since(last) < DEGRADED_LOG_INTERVAL) {
+            return false;
+        }
+        *last = Some(now);
+        true
+    }
+
     /// Whether [`AddonApi::tick`] has anything to do (two atomic loads), so
     /// an unused API costs no clock read per tick either.
     #[inline]
@@ -113,6 +137,9 @@ impl AddonApi {
 
     /// Expires stale documents and hands out queued category changes.
     pub fn tick(&self, now: Instant) -> TickOutput {
+        if self.is_active() {
+            lock(&self.transcoder).begin_tick(now);
+        }
         if !self.pending.load(Ordering::Relaxed) {
             return TickOutput::default();
         }
