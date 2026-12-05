@@ -3,6 +3,7 @@
 //! Only used while [`AddonApi::is_active`]; otherwise the original routing
 //! in `server.rs` runs unchanged.
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use pumpkin_plugin_api::{Player, Server};
@@ -10,7 +11,7 @@ use uuid::Uuid;
 
 use super::UdpServer;
 use crate::addon::CategoryChange;
-use crate::addon::plan::{self, Candidate, Packet, Pose, Settings, Speaker};
+use crate::addon::plan::{self, Candidate, Packet, Pose, Settings, Speaker, TranscodeKey};
 use crate::net::udp::crypto::{encode_packet, send_encoded_packet};
 use crate::net::voice_packets::{
     GroupSoundPacket, LocationSoundPacket, MicPacket, PlayerSoundPacket, VoicePacket,
@@ -168,6 +169,48 @@ impl UdpServer {
             );
         }
 
+        // Effects: one decode per speaker and one encode per variant, inside
+        // the transcoder's per-tick budget. Any failure keeps the original.
+        let mut variants: HashMap<TranscodeKey, Vec<u8>> = HashMap::new();
+        if plan
+            .deliveries
+            .iter()
+            .any(|delivery| delivery.transcode.is_some())
+        {
+            let now = Instant::now();
+            let degraded = self.addon.with_transcoder(|transcoder| {
+                for key in plan
+                    .deliveries
+                    .iter()
+                    .filter_map(|delivery| delivery.transcode)
+                {
+                    if variants.contains_key(&key) {
+                        continue;
+                    }
+                    if let Ok(bytes) = transcoder.transcode(
+                        speaker_id,
+                        mic.sequence_number,
+                        &mic.data,
+                        key,
+                        &table.effects,
+                        now,
+                    ) {
+                        variants.insert(key, bytes);
+                    }
+                }
+                transcoder.take_degraded()
+            });
+            if degraded > 0 && self.addon.should_log_degraded(now) {
+                tracing::info!(
+                    "{}",
+                    crate::i18n::translate_str(
+                        crate::i18n::default_locale(),
+                        "log.api.transcode_degraded"
+                    )
+                );
+            }
+        }
+
         for delivery in plan.deliveries {
             let (Some(target), Some(Some(player))) = (
                 targets.get(delivery.receiver),
@@ -186,7 +229,11 @@ impl UdpServer {
                 );
                 continue;
             }
-            let data = mic.data.clone();
+            let data = delivery
+                .transcode
+                .and_then(|key| variants.get(&key))
+                .unwrap_or(&mic.data)
+                .clone();
             let packet = match delivery.packet {
                 Packet::Group => VoicePacket::GroupSound(GroupSoundPacket {
                     channel_id: delivery.channel,
