@@ -371,3 +371,40 @@ fn an_unused_api_stays_on_the_fast_path() {
     call(&api, &config, "Addon", r#"{"v":1,"op":"clear"}"#, now);
     assert!(!api.needs_tick());
 }
+
+/// Cost of a full `set` at the default limits (parse, validate, compile).
+/// `cargo test --release --target x86_64-unknown-linux-gnu benchmark_full_set
+/// -- --ignored --nocapture`
+#[test]
+#[ignore = "manual microbenchmark"]
+fn benchmark_full_set() {
+    let config = VoicechatConfig::default();
+    let api = api_with(&config);
+    let players: Vec<Value> = (0..1024u128)
+        .map(|n| json!({"player": Uuid::from_u128(n), "zone": format!("z{}", n % 256)}))
+        .collect();
+    let zones: Vec<Value> = (0..256)
+        .map(|n| json!({"id": format!("z{n}"), "ceiling_y": 100.0}))
+        .collect();
+    let routes: Vec<Value> = (0..256u128)
+        .map(|n| {
+            json!({"id": format!("r{n}"), "from": {"zone": format!("z{n}")},
+                   "to": {"player": Uuid::from_u128(n)}, "render": {"mode": "overhead"}, "hop": 1})
+        })
+        .collect();
+    let request = json!({"v": 1, "op": "set", "state": {"zones": zones, "players": players, "routes": routes}})
+        .to_string();
+    let started = Instant::now();
+    let runs = 50;
+    for _ in 0..runs {
+        assert_eq!(
+            error_code(&call(&api, &config, "Addon", &request, Instant::now())),
+            "<ok>"
+        );
+    }
+    eprintln!(
+        "full_set bytes={} us_per_set={:.0}",
+        request.len(),
+        started.elapsed().as_secs_f64() * 1e6 / f64::from(runs)
+    );
+}
