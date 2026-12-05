@@ -10,8 +10,7 @@ license = "GPL-3.0"
 crate-type = ["cdylib"]
 
 [dependencies]
-pumpkin-plugin-api = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", branch = "master", package = "pumpkin-plugin-api" }
-wit-bindgen = "0.62"
+pumpkin-plugin-api = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", tag = "0.2.2+26.3-26.60", package = "pumpkin-plugin-api" }
 
 # WASM compatible logging
 tracing = "0.1"
