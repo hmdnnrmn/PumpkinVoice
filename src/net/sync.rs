@@ -4,8 +4,9 @@ use uuid::Uuid;
 use crate::net::custom_payloads::{
     ADD_CATEGORY_CHANNEL, ADD_GROUP_CHANNEL, AddCategoryPacket, AddGroupPacket,
     JOINED_GROUP_CHANNEL, JoinedGroupPacket, PlayerStatePacket, PlayerStatesPacket,
-    REMOVE_GROUP_CHANNEL, REMOVE_STATE_CHANNEL, RemoveGroupPacket, RemovePlayerStatePacket,
-    SECRET_CHANNEL, STATE_CHANNEL, STATES_CHANNEL, SecretPacket, VOICECHAT_COMPATIBILITY_VERSION,
+    REMOVE_CATEGORY_CHANNEL, REMOVE_GROUP_CHANNEL, REMOVE_STATE_CHANNEL, RemoveCategoryPacket,
+    RemoveGroupPacket, RemovePlayerStatePacket, SECRET_CHANNEL, STATE_CHANNEL, STATES_CHANNEL,
+    SecretPacket, VOICECHAT_COMPATIBILITY_VERSION,
 };
 use crate::state::{Group, PlayerState, StateManager};
 
@@ -132,6 +133,31 @@ pub fn broadcast_remove_state(server: &Server, state_manager: &StateManager, pla
         state_manager,
         REMOVE_STATE_CHANNEL,
         &RemovePlayerStatePacket { player_uuid }.to_bytes(),
+    );
+}
+
+/// Announces a category registered at runtime (addon API) to every
+/// compatible client.
+pub fn broadcast_add_category(
+    server: &Server,
+    state_manager: &StateManager,
+    category: &crate::net::VolumeCategory,
+) {
+    broadcast_payload(
+        server,
+        state_manager,
+        ADD_CATEGORY_CHANNEL,
+        &AddCategoryPacket { category }.to_bytes(),
+    );
+}
+
+/// Withdraws a runtime category from every compatible client.
+pub fn broadcast_remove_category(server: &Server, state_manager: &StateManager, category_id: &str) {
+    broadcast_payload(
+        server,
+        state_manager,
+        REMOVE_CATEGORY_CHANNEL,
+        &RemoveCategoryPacket { category_id }.to_bytes(),
     );
 }
 

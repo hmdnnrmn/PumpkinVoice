@@ -5,6 +5,7 @@ use tracing::{error, info};
 use uuid::Uuid;
 
 use super::crypto::{encode_packet, send_encoded_packet, send_packet};
+use crate::addon::AddonApi;
 use crate::net::voice_packets::{
     AuthenticateAckPacket, AuthenticatePacket, ConnectionCheckAckPacket,
     MAX_VOICE_CHAT_PACKET_SIZE, MicPacket, PingPacket, VoicePacket,
@@ -14,8 +15,11 @@ use crate::util::payload_reader::PayloadReader;
 use crate::util::permission_notice::{PermissionNoticeCooldown, VoicePermission};
 use pumpkin_plugin_api::{Player, Server};
 
+mod addon_routing;
+
 pub struct UdpServer {
     state_manager: Arc<StateManager>,
+    addon: Arc<AddonApi>,
     socket: UdpSocket,
     permission_notices: Mutex<PermissionNoticeCooldown>,
 }
@@ -26,7 +30,11 @@ const MAX_DATAGRAMS_PER_POLL: usize = 256;
 const PING_V1: Uuid = Uuid::from_u128(0x58bc9ae9_c7a8_45e4_a11c_efbb67199425);
 
 impl UdpServer {
-    pub fn new(state_manager: Arc<StateManager>, addr: &str) -> Result<Self, std::io::Error> {
+    pub fn new(
+        state_manager: Arc<StateManager>,
+        addon: Arc<AddonApi>,
+        addr: &str,
+    ) -> Result<Self, std::io::Error> {
         let socket = UdpSocket::bind(addr)?;
         socket.set_nonblocking(true)?;
         info!(
@@ -39,6 +47,7 @@ impl UdpServer {
         );
         Ok(Self {
             state_manager,
+            addon,
             socket,
             permission_notices: Mutex::new(PermissionNoticeCooldown::default()),
         })
@@ -65,6 +74,7 @@ impl UdpServer {
     }
 
     pub fn poll(&self, server: &Server) {
+        self.addon_tick(server);
         let mut buf = [0u8; 4096];
         for _ in 0..MAX_DATAGRAMS_PER_POLL {
             match self.socket.recv_from(&mut buf) {
@@ -260,6 +270,20 @@ impl UdpServer {
                                         "log.udp.speak_permission_missing",
                                         &[player_id.to_string()],
                                     )
+                                );
+                                return;
+                            }
+
+                            // Addon routing (docs/ADDON_API.md). While no plugin
+                            // has routing state this is one atomic load and the
+                            // unchanged code below runs.
+                            if self.addon.is_active() {
+                                self.route_with_addons(
+                                    server,
+                                    player_id,
+                                    &player_state,
+                                    &sender_pl,
+                                    &mic_packet,
                                 );
                                 return;
                             }

@@ -12,6 +12,105 @@ pub struct CategoryConfig {
     pub description: Option<String>,
 }
 
+/// The optional `[api]` table: governance and limits of the addon API
+/// (docs/ADDON_API.md §9). Every key has a default, and the table itself may
+/// be absent, so configuration files written before the API keep loading.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct ApiConfig {
+    pub enabled: bool,
+    pub allowed_plugins: Vec<String>,
+    pub max_callers: u32,
+    pub max_zones: u32,
+    pub max_players: u32,
+    pub max_routes: u32,
+    pub max_effects: u32,
+    pub max_categories: u32,
+    pub max_selector_terms: u32,
+    pub max_deliveries_per_frame: u32,
+    pub max_message_bytes: u64,
+    pub default_ttl_ms: u64,
+    pub max_ttl_ms: u64,
+    pub allow_group_audio_routes: bool,
+    pub transcode: bool,
+    pub transcode_budget_us: u64,
+    pub max_transcode_streams: u32,
+    pub transcode_complexity: u8,
+    pub transcode_idle_ms: u64,
+}
+
+/// Lower bound of every lease, in milliseconds.
+pub const API_MIN_TTL_MS: u64 = 1000;
+
+impl Default for ApiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            allowed_plugins: Vec::new(),
+            max_callers: 16,
+            max_zones: 256,
+            max_players: 1024,
+            max_routes: 256,
+            max_effects: 16,
+            max_categories: 8,
+            max_selector_terms: 256,
+            max_deliveries_per_frame: 512,
+            max_message_bytes: 1024 * 1024,
+            default_ttl_ms: 10_000,
+            max_ttl_ms: 300_000,
+            allow_group_audio_routes: false,
+            transcode: true,
+            transcode_budget_us: 3000,
+            max_transcode_streams: 32,
+            transcode_complexity: 2,
+            transcode_idle_ms: 10_000,
+        }
+    }
+}
+
+impl ApiConfig {
+    fn validate(&self) -> Result<(), (&'static str, String)> {
+        let counts = [
+            ("max_callers", self.max_callers),
+            ("max_zones", self.max_zones),
+            ("max_players", self.max_players),
+            ("max_routes", self.max_routes),
+            ("max_effects", self.max_effects),
+            ("max_categories", self.max_categories),
+            ("max_selector_terms", self.max_selector_terms),
+            ("max_deliveries_per_frame", self.max_deliveries_per_frame),
+            ("max_transcode_streams", self.max_transcode_streams),
+        ];
+        for (name, value) in counts {
+            if !(1..=1_000_000).contains(&value) {
+                return Err((name, value.to_string()));
+            }
+        }
+        if !(1024..=64 * 1024 * 1024).contains(&self.max_message_bytes) {
+            return Err(("max_message_bytes", self.max_message_bytes.to_string()));
+        }
+        if !(API_MIN_TTL_MS..=86_400_000).contains(&self.max_ttl_ms) {
+            return Err(("max_ttl_ms", self.max_ttl_ms.to_string()));
+        }
+        if !(API_MIN_TTL_MS..=self.max_ttl_ms).contains(&self.default_ttl_ms) {
+            return Err(("default_ttl_ms", self.default_ttl_ms.to_string()));
+        }
+        if self.transcode_complexity > 10 {
+            return Err((
+                "transcode_complexity",
+                self.transcode_complexity.to_string(),
+            ));
+        }
+        if self.transcode_budget_us > 1_000_000 {
+            return Err(("transcode_budget_us", self.transcode_budget_us.to_string()));
+        }
+        if !(100..=3_600_000).contains(&self.transcode_idle_ms) {
+            return Err(("transcode_idle_ms", self.transcode_idle_ms.to_string()));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct VoicechatConfig {
@@ -35,6 +134,9 @@ pub struct VoicechatConfig {
     pub max_packets_per_second: i32,
     pub tcp_rate_limit: i32,
     pub categories: Vec<CategoryConfig>,
+    /// Optional; absent in configuration files from before the addon API.
+    #[serde(default)]
+    pub api: ApiConfig,
 }
 
 impl Default for VoicechatConfig {
@@ -70,6 +172,7 @@ impl Default for VoicechatConfig {
                     "category.radio.description",
                 )),
             }],
+            api: ApiConfig::default(),
         }
     }
 }
@@ -211,6 +314,12 @@ impl VoicechatConfig {
                 std::slice::from_ref(&self.codec),
             ));
         }
+        if let Err((name, value)) = self.api.validate() {
+            return Err(invalid(
+                "error.config.invalid_api",
+                &[name.to_string(), value],
+            ));
+        }
         let mut category_ids = std::collections::HashSet::new();
         for category in &self.categories {
             // Java uses UTF-16 limits; supplementary characters count twice.
@@ -284,7 +393,13 @@ mod tests {
     #[test]
     fn current_configuration_requires_every_top_level_field() {
         let complete = toml::Value::try_from(VoicechatConfig::default()).unwrap();
-        for key in complete.as_table().unwrap().keys() {
+        // `[api]` is the one optional table (see the next test).
+        for key in complete
+            .as_table()
+            .unwrap()
+            .keys()
+            .filter(|key| *key != "api")
+        {
             let mut incomplete = complete.clone();
             incomplete.as_table_mut().unwrap().remove(key);
             assert!(
@@ -304,6 +419,80 @@ mod tests {
             .unwrap()
             .insert("obsolete_setting".into(), toml::Value::Boolean(true));
         assert!(unknown_category.try_into::<VoicechatConfig>().is_err());
+    }
+
+    #[test]
+    fn configuration_without_api_table_keeps_loading_with_defaults() {
+        let mut legacy = toml::Value::try_from(VoicechatConfig::default()).unwrap();
+        legacy.as_table_mut().unwrap().remove("api");
+        let config: VoicechatConfig = legacy.try_into().unwrap();
+        assert_eq!(config.api, super::ApiConfig::default());
+        assert!(config.validate().is_ok());
+
+        let partial: VoicechatConfig = toml::from_str(&format!(
+            "{}\n[api]\nenabled = false\nallowed_plugins = [\"MyAddon\"]\n",
+            toml::to_string(&VoicechatConfig {
+                api: super::ApiConfig::default(),
+                ..VoicechatConfig::default()
+            })
+            .unwrap()
+            .split("[api]")
+            .next()
+            .unwrap()
+        ))
+        .unwrap();
+        assert!(!partial.api.enabled);
+        assert_eq!(partial.api.allowed_plugins, vec!["MyAddon".to_string()]);
+        assert_eq!(partial.api.max_routes, 256);
+
+        let mut unknown = toml::Value::try_from(VoicechatConfig::default()).unwrap();
+        unknown["api"]
+            .as_table_mut()
+            .unwrap()
+            .insert("obsolete_setting".into(), toml::Value::Boolean(true));
+        assert!(unknown.try_into::<VoicechatConfig>().is_err());
+    }
+
+    #[test]
+    fn api_limits_are_validated() {
+        let with = |api: super::ApiConfig| VoicechatConfig {
+            api,
+            ..VoicechatConfig::default()
+        };
+        let base = super::ApiConfig::default();
+        assert!(with(base.clone()).validate().is_ok());
+        for broken in [
+            super::ApiConfig {
+                max_routes: 0,
+                ..base.clone()
+            },
+            super::ApiConfig {
+                default_ttl_ms: 999,
+                ..base.clone()
+            },
+            super::ApiConfig {
+                default_ttl_ms: 400_000,
+                ..base.clone()
+            },
+            super::ApiConfig {
+                max_ttl_ms: 10,
+                ..base.clone()
+            },
+            super::ApiConfig {
+                transcode_complexity: 11,
+                ..base.clone()
+            },
+            super::ApiConfig {
+                max_message_bytes: 10,
+                ..base.clone()
+            },
+            super::ApiConfig {
+                transcode_idle_ms: 0,
+                ..base.clone()
+            },
+        ] {
+            assert!(with(broken).validate().is_err());
+        }
     }
 
     #[test]

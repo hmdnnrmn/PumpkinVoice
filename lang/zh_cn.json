@@ -97,5 +97,12 @@
   "log.group.invalid_create": "玩家 %s 尝试创建名称或密码无效的群组",
   "log.group.gui_left": "玩家 %s 通过界面退出了语音群组",
   "voice.no_speak_permission": "你没有权限发言",
-  "voice.no_listen_permission": "你没有权限听到语音聊天"
+  "voice.no_listen_permission": "你没有权限听到语音聊天",
+  "error.config.invalid_api": "[api] 配置项 %s 超出范围，当前为 %s",
+  "log.api.state_expired": "插件 %s 的附加组件 API 状态已过期（未发送心跳），其路由已移除",
+  "log.api.state_changed": "附加组件 API：插件 %s 的状态代数现为 %s（%s 个区域，%s 个玩家覆盖，%s 条路由）",
+  "log.api.state_cleared": "附加组件 API：插件 %s 已清除其状态",
+  "log.api.request_rejected": "附加组件 API：已拒绝插件 %s 的请求：%s",
+  "log.api.deliveries_dropped": "附加组件 API：来自 %2$s 的一帧中有 %1$s 个投递被丢弃（max_deliveries_per_frame）",
+  "log.api.transcode_degraded": "附加组件 API：转码时间预算已用尽，暂时跳过音效"
 }
