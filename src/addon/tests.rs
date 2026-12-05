@@ -336,3 +336,38 @@ fn queries_report_voice_state_groups_and_addon_flags() {
                 "persistent": false, "hidden": false, "members": [PLAYER]}])
     );
 }
+
+#[test]
+fn an_unused_api_stays_on_the_fast_path() {
+    let config = VoicechatConfig::default();
+    let api = api_with(&config);
+    assert!(!api.is_active());
+    assert!(!api.needs_tick());
+    assert!(api.table().is_inert());
+    // Queries and hello never create state.
+    let now = Instant::now();
+    for request in [
+        r#"{"v":1,"op":"hello"}"#,
+        r#"{"v":1,"op":"list_players"}"#,
+        r#"{"v":1,"op":"server_config"}"#,
+        r#"{"v":1,"op":"heartbeat"}"#,
+        r#"{"v":1,"op":"bogus"}"#,
+    ] {
+        call(&api, &config, "Addon", request, now);
+    }
+    assert!(!api.is_active());
+    assert!(!api.needs_tick());
+    // A state that cannot change routing (zones without members, categories)
+    // keeps the audio fast path; only the lease bookkeeping runs per tick.
+    call(
+        &api,
+        &config,
+        "Addon",
+        r#"{"v":1,"op":"set","state":{"zones":[{"id":"empty"}]}}"#,
+        now,
+    );
+    assert!(!api.is_active());
+    assert!(api.needs_tick());
+    call(&api, &config, "Addon", r#"{"v":1,"op":"clear"}"#, now);
+    assert!(!api.needs_tick());
+}
