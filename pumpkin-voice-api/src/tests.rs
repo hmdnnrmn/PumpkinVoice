@@ -57,7 +57,7 @@ fn set_with_every_primitive_matches_golden_json() {
                 .render(Render::overhead()),
         ],
         effects: vec![Effect::muffled("wall1", 1200.0)],
-        categories: vec![Category::new("jar", "Jars").description("Voices in jars")],
+        categories: vec![Category::new("arena", "Arena").description("Voices in the arena")],
     };
     let golden = concat!(
         r#"{"v":1,"op":"set","ttl_ms":15000,"state":{"#,
@@ -72,7 +72,7 @@ fn set_with_every_primitive_matches_golden_json() {
         r#"{"id":"c>a","from":{"player":"61699b2e-d327-4a01-9f1e-0ea8c3f06bc6"},"to":{"zone":"room:a"},"#,
         r#""render":{"mode":"overhead"},"gain":1.0,"priority":0,"hop":1,"whisper":"drop","include_group_audio":false,"reach_isolated_groups":false}],"#,
         r#""effects":[{"id":"wall1","gain":1.0,"lowpass_hz":1200.0,"stages":2,"bandwidth":"narrowband","soft_clip":true}],"#,
-        r#""categories":[{"id":"jar","name":"Jars","description":"Voices in jars"}]}}"#,
+        r#""categories":[{"id":"arena","name":"Arena","description":"Voices in the arena"}]}}"#,
     );
     round_trip(&Request::set(state).ttl_ms(15_000), golden);
 }
