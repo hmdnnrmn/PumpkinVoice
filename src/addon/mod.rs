@@ -103,6 +103,14 @@ impl AddonApi {
             .clone()
     }
 
+    /// Whether [`AddonApi::tick`] has anything to do (two atomic loads), so
+    /// an unused API costs no clock read per tick either.
+    #[inline]
+    #[must_use]
+    pub fn needs_tick(&self) -> bool {
+        self.is_active() || self.pending.load(Ordering::Relaxed)
+    }
+
     /// Expires stale documents and hands out queued category changes.
     pub fn tick(&self, now: Instant) -> TickOutput {
         if !self.pending.load(Ordering::Relaxed) {
