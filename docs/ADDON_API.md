@@ -304,7 +304,7 @@ categories and the plugin name for runtime ones.
 ## 5. State schema
 
 Identifiers (`zone`, `route`, `effect` ids): 1–64 printable ASCII
-characters without spaces (`!` to `~`, so `room:a`, `a>c` and `jar/3` are
+characters without spaces (`!` to `~`, so `room:a`, `a>c` and `ch/3` are
 fine). UUIDs use the hyphenated form. Positions are `[x, y, z]`
 in blocks, finite. Distances and radii are finite and in `(0, 1_000_000]`.
 

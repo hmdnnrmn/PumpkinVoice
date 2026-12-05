@@ -219,28 +219,28 @@ fn categories_are_announced_synced_and_withdrawn() {
         &api,
         &config,
         "Addon",
-        r#"{"v":1,"op":"set","state":{"categories":[{"id":"jar","name":"Jars"}]}}"#,
+        r#"{"v":1,"op":"set","state":{"categories":[{"id":"arena","name":"Arena"}]}}"#,
         now,
     );
     // A category alone does not leave the fast path.
     assert!(!api.is_active());
-    let jar = VolumeCategory {
-        id: "jar".into(),
-        name: "Jars".into(),
+    let arena = VolumeCategory {
+        id: "arena".into(),
+        name: "Arena".into(),
         description: None,
     };
     assert_eq!(
         api.tick(now).category_changes,
-        vec![CategoryChange::Add(jar.clone())]
+        vec![CategoryChange::Add(arena.clone())]
     );
     assert!(api.tick(now).category_changes.is_empty());
-    assert!(api.state_manager.get_categories_sync().contains(&jar));
+    assert!(api.state_manager.get_categories_sync().contains(&arena));
 
     let conflict = call(
         &api,
         &config,
         "Other",
-        r#"{"v":1,"op":"set","state":{"categories":[{"id":"jar","name":"Mine"}]}}"#,
+        r#"{"v":1,"op":"set","state":{"categories":[{"id":"arena","name":"Mine"}]}}"#,
         now,
     );
     assert_eq!(error_code(&conflict), "conflict");
@@ -261,7 +261,7 @@ fn categories_are_announced_synced_and_withdrawn() {
         now,
     );
     let categories = &server["result"]["categories"];
-    assert_eq!(categories[0]["id"], json!("jar"));
+    assert_eq!(categories[0]["id"], json!("arena"));
     assert_eq!(categories[0]["owner"], json!("Addon"));
     assert_eq!(categories[1]["id"], json!("radio"));
     assert_eq!(categories[1]["owner"], Value::Null);
@@ -270,9 +270,9 @@ fn categories_are_announced_synced_and_withdrawn() {
     call(&api, &config, "Addon", r#"{"v":1,"op":"clear"}"#, now);
     assert_eq!(
         api.tick(now).category_changes,
-        vec![CategoryChange::Remove("jar".into())]
+        vec![CategoryChange::Remove("arena".into())]
     );
-    assert!(!api.state_manager.get_categories_sync().contains(&jar));
+    assert!(!api.state_manager.get_categories_sync().contains(&arena));
 }
 
 #[test]
