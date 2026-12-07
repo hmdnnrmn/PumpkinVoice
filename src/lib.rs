@@ -1,3 +1,4 @@
+pub mod addon;
 pub mod commands;
 pub mod config;
 pub mod handlers;
@@ -6,6 +7,7 @@ pub mod net;
 pub mod state;
 pub mod util;
 
+use crate::addon::AddonApi;
 use crate::handlers::{CustomPayloadHandler, JoinHandler, LeaveHandler, VisibilityHandler};
 use crate::net::UdpServer;
 use crate::net::custom_payloads::PLUGIN_MESSAGE_PORT;
@@ -24,6 +26,7 @@ use std::sync::{Arc, OnceLock};
 pub struct VoiceChatPlugin {
     state_manager: OnceLock<Arc<StateManager>>,
     udp_server: OnceLock<Arc<UdpServer>>,
+    addon: OnceLock<Arc<AddonApi>>,
 }
 
 impl Plugin for VoiceChatPlugin {
@@ -31,6 +34,7 @@ impl Plugin for VoiceChatPlugin {
         Self {
             state_manager: OnceLock::new(),
             udp_server: OnceLock::new(),
+            addon: OnceLock::new(),
         }
     }
 
@@ -165,7 +169,12 @@ impl Plugin for VoiceChatPlugin {
             Err(_) => format!("{bind_address}:{port}"),
         };
 
-        match UdpServer::new(state_manager.clone(), &server_addr) {
+        let addon = self
+            .addon
+            .get_or_init(|| Arc::new(AddonApi::new(state_manager.clone(), &config)))
+            .clone();
+
+        match UdpServer::new(state_manager.clone(), addon, &server_addr) {
             Ok(udp) => {
                 let udp_arc = Arc::new(udp);
                 self.udp_server.set(udp_arc.clone()).map_err(|_| {
@@ -219,6 +228,25 @@ impl Plugin for VoiceChatPlugin {
 
         tracing::info!("{}", crate::i18n::translate_str(locale, "plugin.loaded"));
         Ok(())
+    }
+
+    /// The addon API (docs/ADDON_API.md). Always answers `Ok` with a JSON
+    /// response, including for API errors; makes no host calls.
+    fn handle_ipc_message(
+        &self,
+        sender: String,
+        message: Vec<u8>,
+    ) -> pumpkin_plugin_api::Result<Vec<u8>, String> {
+        match self.addon.get() {
+            Some(addon) => Ok(addon.handle_ipc(&sender, &message, std::time::Instant::now())),
+            None => Ok(pumpkin_voice_api::encode_err(
+                None,
+                &pumpkin_voice_api::ApiError::new(
+                    pumpkin_voice_api::ErrorCode::Internal,
+                    "PumpkinVoice is not loaded yet",
+                ),
+            )),
+        }
     }
 }
 

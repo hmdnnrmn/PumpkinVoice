@@ -18,6 +18,7 @@ pub const REMOVE_GROUP_CHANNEL: &str = "voicechat:remove_group";
 pub const JOINED_GROUP_CHANNEL: &str = "voicechat:joined_group";
 pub const ADD_CATEGORY_CHANNEL: &str = "voicechat:add_category";
 pub const REMOVE_STATE_CHANNEL: &str = "voicechat:remove_state";
+pub const REMOVE_CATEGORY_CHANNEL: &str = "voicechat:remove_category";
 pub const VOICECHAT_COMPATIBILITY_VERSION: i32 = 20;
 pub const VOICECHAT_COMPATIBLE_RELEASE: &str = "2.6.x";
 pub const PLUGIN_MESSAGE_PORT: i32 = 24454;
@@ -261,6 +262,7 @@ impl<'a> PlayerStatePacket<'a> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VolumeCategory {
     pub id: String,
     pub name: String,

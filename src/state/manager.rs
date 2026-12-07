@@ -40,6 +40,8 @@ pub struct StateManager {
     states: RwLock<HashMap<Uuid, PlayerState>>,
     groups: RwLock<HashMap<Uuid, Group>>,
     categories: RwLock<HashMap<String, crate::net::VolumeCategory>>,
+    /// Categories registered at runtime through the addon API.
+    addon_categories: RwLock<Vec<crate::net::VolumeCategory>>,
     pub rate_limiter: PacketRateLimiter,
     pub tcp_rate_limiter: PacketRateLimiter,
 }
@@ -69,6 +71,7 @@ impl StateManager {
             states: RwLock::new(HashMap::new()),
             groups: RwLock::new(HashMap::new()),
             categories: RwLock::new(cats),
+            addon_categories: RwLock::new(Vec::new()),
             rate_limiter: PacketRateLimiter::new(config.max_packets_per_second),
             tcp_rate_limiter: PacketRateLimiter::new(config.tcp_rate_limit),
         }
@@ -284,14 +287,44 @@ impl StateManager {
 
     pub fn get_categories_sync(&self) -> Vec<crate::net::VolumeCategory> {
         let guard = self.categories.read().unwrap();
-        guard
+        let mut categories: Vec<crate::net::VolumeCategory> = guard
             .values()
             .map(|c| crate::net::VolumeCategory {
                 id: c.id.clone(),
                 name: c.name.clone(),
                 description: c.description.clone(),
             })
-            .collect()
+            .collect();
+        drop(guard);
+        categories.extend(
+            self.addon_categories
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .cloned(),
+        );
+        categories
+    }
+
+    /// Ids of the categories from `config.toml`.
+    pub fn config_category_ids_sync(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .categories
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    /// Replaces the runtime (addon) categories included in full syncs.
+    pub fn set_addon_categories_sync(&self, categories: Vec<crate::net::VolumeCategory>) {
+        *self
+            .addon_categories
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = categories;
     }
 
     pub fn create_group_for_player_sync(
