@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use pumpkin_plugin_api::{
     Player, Server,
-    events::{EventData, EventHandler, PlayerCustomPayloadEvent},
+    events::{EventHandler, EventRef, PlayerCustomPayloadEvent},
 };
 use tracing::{info, warn};
 
@@ -22,21 +22,18 @@ pub struct CustomPayloadHandler {
 }
 
 impl EventHandler<PlayerCustomPayloadEvent> for CustomPayloadHandler {
-    fn handle(
-        &self,
-        server: Server,
-        event: EventData<PlayerCustomPayloadEvent>,
-    ) -> EventData<PlayerCustomPayloadEvent> {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerCustomPayloadEvent>) {
+        let Ok(event) = event.get() else { return };
         // Other mods share this event. Only voice chat traffic consumes our
         // TCP budget, including repeated request_secret packets.
         if !is_voicechat_channel(&event.channel) {
-            return event;
+            return;
         }
         let player = &event.player;
         let uuid = crate::util::wit_uuid_to_uuid(player.get_id());
 
         if !self.state_manager.tcp_rate_limiter.allow(uuid) {
-            return event;
+            return;
         }
 
         // PlayerJoin normally creates this state. Keeping this idempotent makes
@@ -45,24 +42,26 @@ impl EventHandler<PlayerCustomPayloadEvent> for CustomPayloadHandler {
 
         match event.channel.as_str() {
             REQUEST_SECRET_CHANNEL => {
-                self.handle_request_secret(&server, player, &event.data);
+                self.handle_request_secret(&server, player, &event.data)
+                    .await;
             }
             UPDATE_STATE_CHANNEL if self.client_is_compatible(&uuid) => {
-                self.handle_update_state(&server, uuid, &event.data);
+                self.handle_update_state(&server, uuid, &event.data).await;
             }
             SET_GROUP_CHANNEL if self.client_is_compatible(&uuid) => {
-                self.handle_join_group(&server, player, uuid, &event.data);
+                self.handle_join_group(&server, player, uuid, &event.data)
+                    .await;
             }
             CREATE_GROUP_CHANNEL if self.client_is_compatible(&uuid) => {
-                self.handle_create_group(&server, player, uuid, &event.data);
+                self.handle_create_group(&server, player, uuid, &event.data)
+                    .await;
             }
             LEAVE_GROUP_CHANNEL if self.client_is_compatible(&uuid) => {
-                self.handle_leave_group(&server, player, uuid, &event.data);
+                self.handle_leave_group(&server, player, uuid, &event.data)
+                    .await;
             }
             _ => {}
         }
-
-        event
     }
 }
 
@@ -83,7 +82,7 @@ impl CustomPayloadHandler {
             .is_client_compatible_sync(uuid, VOICECHAT_COMPATIBILITY_VERSION)
     }
 
-    fn handle_request_secret(&self, server: &Server, player: &Player, data: &[u8]) {
+    async fn handle_request_secret(&self, server: &Server, player: &Player, data: &[u8]) {
         let uuid = crate::util::wit_uuid_to_uuid(player.get_id());
         let Some(request) = RequestSecretPacket::from_bytes(data) else {
             self.log_invalid_payload(REQUEST_SECRET_CHANNEL, uuid);
@@ -128,9 +127,9 @@ impl CustomPayloadHandler {
         // Bukkit synchronizes state/category/group registries only after the
         // client proves protocol compatibility. Sending these on PlayerJoin is
         // too early for the client-side plugin channel handlers.
-        send_full_sync(player, server, &self.state_manager);
+        send_full_sync(player, server, &self.state_manager).await;
 
-        if send_secret(player, &self.state_manager) {
+        if send_secret(player, &self.state_manager).await {
             info!(
                 "{}",
                 crate::i18n::translate_str_with(
@@ -142,7 +141,7 @@ impl CustomPayloadHandler {
         }
     }
 
-    fn handle_update_state(&self, server: &Server, uuid: uuid::Uuid, data: &[u8]) {
+    async fn handle_update_state(&self, server: &Server, uuid: uuid::Uuid, data: &[u8]) {
         let Some(packet) = UpdateStatePacket::from_bytes(data) else {
             self.log_invalid_payload(UPDATE_STATE_CHANNEL, uuid);
             return;
@@ -162,14 +161,20 @@ impl CustomPayloadHandler {
                 &[uuid.to_string(), packet.disabled.to_string()],
             )
         );
-        broadcast_player_state(server, &self.state_manager, &state);
+        broadcast_player_state(server, &self.state_manager, &state).await;
     }
 
-    fn handle_join_group(&self, server: &Server, player: &Player, uuid: uuid::Uuid, data: &[u8]) {
+    async fn handle_join_group(
+        &self,
+        server: &Server,
+        player: &Player,
+        uuid: uuid::Uuid,
+        data: &[u8],
+    ) {
         if !crate::config::CONFIG.read().unwrap().enable_groups {
             return;
         }
-        if !player.has_permission("pumpkin_voice:groups") {
+        if !player.has_permission("pumpkin_voice:groups".into()).await {
             player.send_system_message(
                 crate::i18n::tr(&player.get_locale(), "command.join.no_permission"),
                 false,
@@ -196,24 +201,30 @@ impl CustomPayloadHandler {
         {
             JoinGroupResult::Joined(transition) => {
                 if let Some(state) = self.state_manager.get_player_sync(&uuid) {
-                    broadcast_player_state(server, &self.state_manager, &state);
+                    broadcast_player_state(server, &self.state_manager, &state).await;
                 }
-                send_joined_group(player, Some(packet.group), false);
+                send_joined_group(player, Some(packet.group), false).await;
                 for removed in transition.removed_groups {
-                    broadcast_remove_group(server, &self.state_manager, removed);
+                    broadcast_remove_group(server, &self.state_manager, removed).await;
                 }
             }
-            JoinGroupResult::WrongPassword => send_joined_group(player, None, true),
-            JoinGroupResult::GroupNotFound => send_joined_group(player, None, false),
+            JoinGroupResult::WrongPassword => send_joined_group(player, None, true).await,
+            JoinGroupResult::GroupNotFound => send_joined_group(player, None, false).await,
             JoinGroupResult::PlayerNotFound => {}
         }
     }
 
-    fn handle_create_group(&self, server: &Server, player: &Player, uuid: uuid::Uuid, data: &[u8]) {
+    async fn handle_create_group(
+        &self,
+        server: &Server,
+        player: &Player,
+        uuid: uuid::Uuid,
+        data: &[u8],
+    ) {
         if !crate::config::CONFIG.read().unwrap().enable_groups {
             return;
         }
-        if !player.has_permission("pumpkin_voice:groups") {
+        if !player.has_permission("pumpkin_voice:groups".into()).await {
             player.send_system_message(
                 crate::i18n::tr(&player.get_locale(), "command.join.no_permission"),
                 false,
@@ -266,17 +277,23 @@ impl CustomPayloadHandler {
 
         // Match Bukkit: publish the group before broadcasting the membership
         // state that references it, then acknowledge the creator's membership.
-        broadcast_add_group(server, &self.state_manager, &group);
+        broadcast_add_group(server, &self.state_manager, &group).await;
         if let Some(state) = self.state_manager.get_player_sync(&uuid) {
-            broadcast_player_state(server, &self.state_manager, &state);
+            broadcast_player_state(server, &self.state_manager, &state).await;
         }
-        send_joined_group(player, Some(group.id), false);
+        send_joined_group(player, Some(group.id), false).await;
         for removed in transition.removed_groups {
-            broadcast_remove_group(server, &self.state_manager, removed);
+            broadcast_remove_group(server, &self.state_manager, removed).await;
         }
     }
 
-    fn handle_leave_group(&self, server: &Server, player: &Player, uuid: uuid::Uuid, data: &[u8]) {
+    async fn handle_leave_group(
+        &self,
+        server: &Server,
+        player: &Player,
+        uuid: uuid::Uuid,
+        data: &[u8],
+    ) {
         if LeaveGroupPacket::from_bytes(data).is_none() {
             self.log_invalid_payload(LEAVE_GROUP_CHANNEL, uuid);
             return;
@@ -294,11 +311,11 @@ impl CustomPayloadHandler {
             )
         );
         if let Some(state) = self.state_manager.get_player_sync(&uuid) {
-            broadcast_player_state(server, &self.state_manager, &state);
+            broadcast_player_state(server, &self.state_manager, &state).await;
         }
-        send_joined_group(player, None, false);
+        send_joined_group(player, None, false).await;
         for removed in transition.removed_groups {
-            broadcast_remove_group(server, &self.state_manager, removed);
+            broadcast_remove_group(server, &self.state_manager, removed).await;
         }
     }
 

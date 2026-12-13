@@ -22,7 +22,7 @@ pub struct GroupNameSuggestionProvider {
 }
 
 impl CommandSuggestionHandler for GroupNameSuggestionProvider {
-    fn suggest(
+    async fn suggest(
         &self,
         _sender: CommandSender,
         _server: Server,
@@ -72,7 +72,7 @@ pub(crate) fn quote_argument(value: &str) -> String {
     }
 }
 impl CommandHandler for JoinCommandExecutor {
-    fn handle(
+    async fn handle(
         &self,
         sender: CommandSender,
         server: Server,
@@ -118,7 +118,7 @@ impl CommandHandler for JoinCommandExecutor {
             return Ok(1);
         }
 
-        if !player.has_permission("pumpkin_voice:groups") {
+        if !player.has_permission("pumpkin_voice:groups".into()).await {
             sender.send_message(crate::i18n::tr(&locale, "command.join.no_permission"));
             return Ok(1);
         }
@@ -143,11 +143,11 @@ impl CommandHandler for JoinCommandExecutor {
         {
             JoinGroupResult::Joined(transition) => {
                 if let Some(state) = self.state_manager.get_player_sync(&player_uuid) {
-                    broadcast_player_state(&server, &self.state_manager, &state);
+                    broadcast_player_state(&server, &self.state_manager, &state).await;
                 }
-                send_joined_group(&player, Some(group.id), false);
+                send_joined_group(&player, Some(group.id), false).await;
                 for removed in transition.removed_groups {
-                    broadcast_remove_group(&server, &self.state_manager, removed);
+                    broadcast_remove_group(&server, &self.state_manager, removed).await;
                 }
                 sender.send_message(crate::i18n::tr_with(
                     &locale,
@@ -156,7 +156,7 @@ impl CommandHandler for JoinCommandExecutor {
                 ));
             }
             JoinGroupResult::WrongPassword => {
-                send_joined_group(&player, None, true);
+                send_joined_group(&player, None, true).await;
                 let error_key = if password.is_none() {
                     "command.join.missing_password"
                 } else {
@@ -165,7 +165,7 @@ impl CommandHandler for JoinCommandExecutor {
                 sender.send_message(crate::i18n::tr(&locale, error_key));
             }
             JoinGroupResult::GroupNotFound => {
-                send_joined_group(&player, None, false);
+                send_joined_group(&player, None, false).await;
                 sender.send_message(crate::i18n::tr(&locale, "command.join.group_not_found"));
             }
             JoinGroupResult::PlayerNotFound => {

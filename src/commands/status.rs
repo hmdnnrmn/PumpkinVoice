@@ -13,7 +13,7 @@ pub struct StatusCommandExecutor {
 }
 
 impl CommandHandler for StatusCommandExecutor {
-    fn handle(
+    async fn handle(
         &self,
         sender: CommandSender,
         _server: Server,
@@ -41,8 +41,8 @@ impl CommandHandler for StatusCommandExecutor {
             &locale,
             &state,
             group.as_ref().map(|group| group.name.as_str()),
-            player.has_permission("pumpkin_voice:speak"),
-            player.has_permission("pumpkin_voice:listen"),
+            player.has_permission("pumpkin_voice:speak".into()).await,
+            player.has_permission("pumpkin_voice:listen".into()).await,
         ) {
             sender.send_message(TextComponent::text(&line));
         }

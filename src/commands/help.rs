@@ -7,7 +7,7 @@ use pumpkin_plugin_api::{
 pub struct HelpCommandExecutor;
 
 impl CommandHandler for HelpCommandExecutor {
-    fn handle(
+    async fn handle(
         &self,
         sender: CommandSender,
         _server: Server,

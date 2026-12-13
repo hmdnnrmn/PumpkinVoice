@@ -15,7 +15,7 @@ pub struct LeaveCommandExecutor {
 }
 
 impl CommandHandler for LeaveCommandExecutor {
-    fn handle(
+    async fn handle(
         &self,
         sender: CommandSender,
         server: Server,
@@ -59,11 +59,11 @@ impl CommandHandler for LeaveCommandExecutor {
         };
 
         if let Some(state) = self.state_manager.get_player_sync(&player_uuid) {
-            broadcast_player_state(&server, &self.state_manager, &state);
+            broadcast_player_state(&server, &self.state_manager, &state).await;
         }
-        send_joined_group(&player, None, false);
+        send_joined_group(&player, None, false).await;
         for removed in transition.removed_groups {
-            broadcast_remove_group(&server, &self.state_manager, removed);
+            broadcast_remove_group(&server, &self.state_manager, removed).await;
         }
 
         sender.send_message(crate::i18n::tr(&locale, "command.leave.left"));

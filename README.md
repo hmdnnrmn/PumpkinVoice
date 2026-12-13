@@ -16,8 +16,8 @@ This plugin implements the backend compatibility needed to host the [Simple Voic
 
 ## Tech Stack
 
-- **Language**: Rust (edition 2024), compiled to a `wasm32-wasip2` WebAssembly component
-- **Framework**: [`pumpkin-plugin-api`](https://github.com/Pumpkin-MC/Pumpkin) (PumpkinMC Plugin SDK)
+- **Language**: Rust (edition 2024), compiled to a `wasm32-wasip3` WebAssembly component
+- **Framework**: [`pumpkin-plugin-api`](https://github.com/Pumpkin-MC/Pumpkin) 0.3.0 (Pumpkin Wasm API `pumpkin:plugin@0.2.0`)
 - **Networking**: non-blocking `std::net::UdpSocket` driven by the host scheduler (no async runtime inside the WASI sandbox)
 - **Cryptography**: `aes-gcm` (AES-128-GCM) suite for packet serialization matching JVM mod signatures
 - **Configuration**: `serde` / `toml`
@@ -28,7 +28,7 @@ This plugin implements the backend compatibility needed to host the [Simple Voic
 
 Before setting up the plugin, make sure you have the following installed on your machine:
 - The [Rust Toolchain](https://rustup.rs/) (`cargo`, `rustc`).
-- A built and running instance of the [PumpkinMC](https://github.com/Pumpkin-MC/Pumpkin) Server.
+- A built and running instance of the [PumpkinMC](https://github.com/Pumpkin-MC/Pumpkin) Server 0.3.0+26.4-26.70.
 - A Minecraft Client with the [Simple Voice Chat Mod](https://modrinth.com/plugin/simple-voice-chat/versions) installed.
 
 ---
@@ -55,13 +55,13 @@ If you prefer to compile the plugin yourself or are contributing to development:
 2. **Install the WASM Target**
    Ensure you have the WebAssembly target installed:
    ```bash
-   rustup target add wasm32-wasip2
+   rustup target add wasm32-wasip3
    ```
 
 3. **Build the Plugin**
    Compile the plugin to a WASM component:
    ```bash
-   cargo build --release --target wasm32-wasip2
+   cargo build --release --target wasm32-wasip3
    ```
 
 4. **Run the Unit Tests** (optional)
@@ -73,7 +73,7 @@ If you prefer to compile the plugin yourself or are contributing to development:
 5. **Deploy the Executable**
    Once compiled, move the output WASM file into your server's plugin pool:
    ```bash
-   cp target/wasm32-wasip2/release/pumpkin_voice.wasm /path/to/pumpkin/plugins/
+   cp target/wasm32-wasip3/release/pumpkin_voice.wasm /path/to/pumpkin/plugins/
    ```
 
 ### Adjust Server Configurations & Connect
@@ -199,7 +199,7 @@ The plugin registers native permission nodes via `pumpkin_plugin_api::permission
 | Hidden groups | Marked so clients omit them from public listings; creatable through the addon API | State and synchronization preserve the hidden flag, and suggestions filter them out, but nothing here creates a hidden group |
 | `mtu_size` default | `1275` (`AudioUtils.MAX_OPUS_PAYLOAD_SIZE`) | `1024` |
 | Category icons | `VolumeCategory.getIcon()` accepts a 16×16 RGBA array, serialized when non-null | No icon is ever sent (the presence byte is always `0`) |
-| Category definitions | Registered at runtime through the addon API and unregisterable | Loaded from `config.toml` at startup only; no runtime registration path |
+| Category definitions | The addon API can register and remove categories at runtime | Loaded from `config.toml` at startup only; no runtime registration path |
 | Compatibility rejection | Rejects with a version-specific message (`≤6` gets a different string) | Single generic message naming the compatible release |
 | Admin ping test | `/voicechat test <target>` with retry/timeout reporting, backed by `PingManager` | Not implemented; inbound `0x07` pongs are consumed and discarded because no server-initiated test exists yet |
 

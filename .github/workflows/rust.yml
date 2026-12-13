@@ -25,15 +25,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: rustup update stable && rustup default stable && rustup target add wasm32-wasip2
+      - run: rustup update stable && rustup default stable && rustup target add wasm32-wasip3
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --target wasm32-wasip2 --all-targets --all-features
+      - run: cargo clippy --target wasm32-wasip3 --all-targets --all-features
 
   test:
     name: Run unit tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup update stable && rustup default stable
       - uses: Swatinem/rust-cache@v2
       # The wasm test binary is a component that imports the Pumpkin host
@@ -46,14 +46,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: rustup update stable && rustup default stable && rustup target add wasm32-wasip2
+      - run: rustup update stable && rustup default stable && rustup target add wasm32-wasip3
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --target wasm32-wasip2
+      - run: cargo build --release --target wasm32-wasip3
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
           name: pumpkin-voice-wasm
-          path: target/wasm32-wasip2/release/*.wasm
+          path: target/wasm32-wasip3/release/*.wasm
           compression-level: 9
           if-no-files-found: error
       - name: Release
@@ -63,4 +63,4 @@ jobs:
           name: "Release ${{ github.ref_name }}"
           tag_name: "${{ github.ref_name }}"
           draft: false
-          files: target/wasm32-wasip2/release/*.wasm
+          files: target/wasm32-wasip3/release/*.wasm
