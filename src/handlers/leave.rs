@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use pumpkin_plugin_api::{
     Server,
-    events::{EventData, EventHandler, PlayerLeaveEvent},
+    events::{EventHandler, EventRef, PlayerLeaveEvent},
 };
 use tracing::info;
 
@@ -14,11 +14,8 @@ pub struct LeaveHandler {
 }
 
 impl EventHandler<PlayerLeaveEvent> for LeaveHandler {
-    fn handle(
-        &self,
-        server: Server,
-        event: EventData<PlayerLeaveEvent>,
-    ) -> EventData<PlayerLeaveEvent> {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerLeaveEvent>) {
+        let Ok(event) = event.get() else { return };
         let uuid = crate::util::wit_uuid_to_uuid(event.player.get_id());
 
         self.state_manager.rate_limiter.on_player_logged_out(uuid);
@@ -26,12 +23,12 @@ impl EventHandler<PlayerLeaveEvent> for LeaveHandler {
             .tcp_rate_limiter
             .on_player_logged_out(uuid);
         self.state_manager.remove_player_sync(&uuid);
-        broadcast_remove_state(&server, &self.state_manager, uuid);
+        broadcast_remove_state(&server, &self.state_manager, uuid).await;
 
         // Bukkit removes every now-empty non-persistent group after the player
         // state has gone, then broadcasts one remove_group packet per group.
         for group_id in self.state_manager.cleanup_empty_groups_sync() {
-            broadcast_remove_group(&server, &self.state_manager, group_id);
+            broadcast_remove_group(&server, &self.state_manager, group_id).await;
         }
 
         info!(
@@ -42,6 +39,5 @@ impl EventHandler<PlayerLeaveEvent> for LeaveHandler {
                 &[uuid.to_string()],
             )
         );
-        event
     }
 }

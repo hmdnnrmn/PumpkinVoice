@@ -44,8 +44,8 @@ impl UdpServer {
         })
     }
 
-    fn has_voice_permission(&self, player: &Player, permission: VoicePermission) -> bool {
-        if player.has_permission(permission.permission()) {
+    async fn has_voice_permission(&self, player: &Player, permission: VoicePermission) -> bool {
+        if player.has_permission(permission.permission().into()).await {
             return true;
         }
         let id = crate::util::wit_uuid_to_uuid(player.get_id());
@@ -64,12 +64,12 @@ impl UdpServer {
         false
     }
 
-    pub fn poll(&self, server: &Server) {
+    pub async fn poll(&self, server: &Server) {
         let mut buf = [0u8; 4096];
         for _ in 0..MAX_DATAGRAMS_PER_POLL {
             match self.socket.recv_from(&mut buf) {
                 Ok((len, src)) => {
-                    self.handle_packet(server, &buf[..len], src);
+                    self.handle_packet(server, &buf[..len], src).await;
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     break;
@@ -94,7 +94,7 @@ impl UdpServer {
         }
     }
 
-    pub fn send_keep_alives(&self, server: &Server) {
+    pub async fn send_keep_alives(&self, server: &Server) {
         let keep_alive_millis = crate::config::CONFIG.read().unwrap().keep_alive.max(1) as u64;
         let timeout = std::time::Duration::from_millis(keep_alive_millis.saturating_mul(10));
 
@@ -107,7 +107,7 @@ impl UdpServer {
                     &[state.uuid.to_string()],
                 )
             );
-            crate::net::sync::broadcast_player_state(server, &self.state_manager, &state);
+            crate::net::sync::broadcast_player_state(server, &self.state_manager, &state).await;
 
             if let Some(player) =
                 server.get_player_by_uuid(crate::util::uuid_to_wit_uuid(state.uuid))
@@ -116,8 +116,8 @@ impl UdpServer {
                     crate::net::custom_payloads::VOICECHAT_COMPATIBILITY_VERSION,
                 )
             {
-                crate::net::sync::send_full_sync(&player, server, &self.state_manager);
-                crate::net::sync::send_secret(&player, &self.state_manager);
+                crate::net::sync::send_full_sync(&player, server, &self.state_manager).await;
+                crate::net::sync::send_secret(&player, &self.state_manager).await;
             }
         }
 
@@ -132,7 +132,7 @@ impl UdpServer {
         }
     }
 
-    fn handle_packet(&self, server: &Server, data: &[u8], src: std::net::SocketAddr) {
+    async fn handle_packet(&self, server: &Server, data: &[u8], src: std::net::SocketAddr) {
         // Snapshot only the hot-path values needed below. Server/player host calls may
         // synchronously re-enter the plugin, so no configuration lock can span them.
         let (
@@ -252,7 +252,10 @@ impl UdpServer {
                                 }
                             };
 
-                            if !self.has_voice_permission(&sender_pl, VoicePermission::Speak) {
+                            if !self
+                                .has_voice_permission(&sender_pl, VoicePermission::Speak)
+                                .await
+                            {
                                 tracing::debug!(
                                     "{}",
                                     crate::i18n::translate_str_with(
@@ -288,6 +291,7 @@ impl UdpServer {
                                     {
                                         if self
                                             .has_voice_permission(&recv_pl, VoicePermission::Listen)
+                                            .await
                                         {
                                             let _ = send_encoded_packet(
                                                 &self.socket,
@@ -328,10 +332,12 @@ impl UdpServer {
                                                 receiver.disconnected,
                                             )
                                             && let Some(addr) = receiver.socket_addr
-                                            && self.has_voice_permission(
-                                                &target,
-                                                VoicePermission::Listen,
-                                            )
+                                            && self
+                                                .has_voice_permission(
+                                                    &target,
+                                                    VoicePermission::Listen,
+                                                )
+                                                .await
                                         {
                                             let _ = send_packet(
                                                 &self.socket,
@@ -417,10 +423,13 @@ impl UdpServer {
                                             if dist > distance_sq {
                                                 continue;
                                             }
-                                            if self.has_voice_permission(
-                                                &recv_pl,
-                                                VoicePermission::Listen,
-                                            ) {
+                                            if self
+                                                .has_voice_permission(
+                                                    &recv_pl,
+                                                    VoicePermission::Listen,
+                                                )
+                                                .await
+                                            {
                                                 if dist <= distance_sq {
                                                     let _ = send_encoded_packet(
                                                         &self.socket,
@@ -511,7 +520,8 @@ impl UdpServer {
                                     server,
                                     &self.state_manager,
                                     &state,
-                                );
+                                )
+                                .await;
                             }
                             let _ = send_packet(
                                 &self.socket,

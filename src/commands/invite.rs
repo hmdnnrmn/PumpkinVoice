@@ -15,7 +15,7 @@ pub struct InviteCommandExecutor {
 }
 
 impl CommandHandler for InviteCommandExecutor {
-    fn handle(
+    async fn handle(
         &self,
         sender: CommandSender,
         _server: Server,
@@ -55,7 +55,10 @@ impl CommandHandler for InviteCommandExecutor {
             return Ok(1);
         }
 
-        if !source_player.has_permission("pumpkin_voice:groups") {
+        if !source_player
+            .has_permission("pumpkin_voice:groups".into())
+            .await
+        {
             sender.send_message(crate::i18n::tr(
                 &source_locale,
                 "command.join.no_permission",

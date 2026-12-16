@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use pumpkin_plugin_api::{
     Server,
-    events::{EventData, EventHandler, PlayerJoinEvent},
+    events::{EventHandler, EventRef, PlayerJoinEvent},
     player::{BedrockDisconnectReason, BedrockKickOptions, JavaKickOptions},
-    scheduler::SchedulerExt,
+    scheduler,
 };
 
 use crate::net::custom_payloads::VOICECHAT_COMPATIBILITY_VERSION;
@@ -16,11 +16,8 @@ pub struct JoinHandler {
 }
 
 impl EventHandler<PlayerJoinEvent> for JoinHandler {
-    fn handle(
-        &self,
-        server: Server,
-        event: EventData<PlayerJoinEvent>,
-    ) -> EventData<PlayerJoinEvent> {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerJoinEvent>) {
+        let Ok(event) = event.get() else { return };
         let player = &event.player;
         let player_api_uuid = player.get_id();
         let uuid = crate::util::wit_uuid_to_uuid(player_api_uuid);
@@ -33,7 +30,7 @@ impl EventHandler<PlayerJoinEvent> for JoinHandler {
             .add_player_sync(uuid, player.get_name())
             .uuid;
         if let Some(state) = self.state_manager.get_player_sync(&uuid) {
-            broadcast_player_state(&server, &self.state_manager, &state);
+            broadcast_player_state(&server, &self.state_manager, &state).await;
         }
 
         let config = crate::config::CONFIG.read().unwrap().clone();
@@ -41,7 +38,7 @@ impl EventHandler<PlayerJoinEvent> for JoinHandler {
             let state_manager = self.state_manager.clone();
             let timeout_ticks = (config.login_timeout.max(0) as u64).div_ceil(50);
 
-            server.schedule_delayed_task(timeout_ticks, move |server| {
+            scheduler::schedule_delayed_task(timeout_ticks, move |server| async move {
                 // A delayed task from an older login must not kick a new session.
                 if state_manager
                     .get_player_sync(&uuid)
@@ -59,17 +56,19 @@ impl EventHandler<PlayerJoinEvent> for JoinHandler {
                 let locale = player.get_locale();
 
                 if let Some(java_player) = player.as_java() {
-                    java_player.kick(JavaKickOptions::new(crate::i18n::tr(&locale, REASON_KEY)));
+                    java_player
+                        .kick(JavaKickOptions::new(crate::i18n::tr(&locale, REASON_KEY)))
+                        .await;
                 } else if let Some(bedrock_player) = player.as_bedrock() {
                     let reason = crate::i18n::translate_str(&locale, REASON_KEY);
-                    bedrock_player.kick(&BedrockKickOptions::new(
-                        BedrockDisconnectReason::Kicked,
-                        reason.as_str(),
-                    ));
+                    bedrock_player
+                        .kick(BedrockKickOptions::new(
+                            BedrockDisconnectReason::Kicked,
+                            reason.as_str(),
+                        ))
+                        .await;
                 }
             });
         }
-
-        event
     }
 }

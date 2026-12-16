@@ -16,8 +16,7 @@ use pumpkin_plugin_api::{
         EventPriority, PlayerCustomPayloadEvent, PlayerHideEntityEvent, PlayerJoinEvent,
         PlayerLeaveEvent, PlayerShowEntityEvent,
     },
-    permissions, register_plugin,
-    scheduler::SchedulerExt,
+    permissions, register_plugin, scheduler,
 };
 use std::sync::{Arc, OnceLock};
 
@@ -57,7 +56,7 @@ impl Plugin for VoiceChatPlugin {
         }
     }
 
-    fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
+    async fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
         // Initialize config before registration-time strings are resolved.
         crate::config::VoicechatConfig::init(&context.get_data_folder())?;
 
@@ -113,7 +112,7 @@ impl Plugin for VoiceChatPlugin {
             },
             EventPriority::Normal,
             true,
-        )?;
+        );
 
         context.register_event_handler::<PlayerCustomPayloadEvent, _>(
             CustomPayloadHandler {
@@ -121,7 +120,7 @@ impl Plugin for VoiceChatPlugin {
             },
             EventPriority::Normal,
             true,
-        )?;
+        );
 
         context.register_event_handler::<PlayerLeaveEvent, _>(
             LeaveHandler {
@@ -129,7 +128,7 @@ impl Plugin for VoiceChatPlugin {
             },
             EventPriority::Normal,
             true,
-        )?;
+        );
 
         context.register_event_handler::<PlayerHideEntityEvent, _>(
             VisibilityHandler {
@@ -137,7 +136,7 @@ impl Plugin for VoiceChatPlugin {
             },
             EventPriority::Normal,
             true,
-        )?;
+        );
 
         context.register_event_handler::<PlayerShowEntityEvent, _>(
             VisibilityHandler {
@@ -145,7 +144,7 @@ impl Plugin for VoiceChatPlugin {
             },
             EventPriority::Normal,
             true,
-        )?;
+        );
 
         // Initialize UDP Server
         let port = if config.port == -1 {
@@ -173,17 +172,19 @@ impl Plugin for VoiceChatPlugin {
                 })?;
 
                 let udp_poll = udp_arc.clone();
-                context.schedule_repeating_task(0, 1, move |server| {
-                    udp_poll.poll(&server);
+                scheduler::schedule_repeating_task(0, 1, move |server| {
+                    let udp_poll = udp_poll.clone();
+                    async move { udp_poll.poll(&server).await }
                 });
 
                 let udp_ka = udp_arc.clone();
                 let keep_alive_ticks = (config.keep_alive.max(50) as u64).div_ceil(50);
-                context.schedule_repeating_task(
+                scheduler::schedule_repeating_task(
                     keep_alive_ticks,
                     keep_alive_ticks,
                     move |server| {
-                        udp_ka.send_keep_alives(&server);
+                        let udp_ka = udp_ka.clone();
+                        async move { udp_ka.send_keep_alives(&server).await }
                     },
                 );
 
@@ -205,17 +206,21 @@ impl Plugin for VoiceChatPlugin {
             }
         }
 
-        let visibility = crate::handlers::visibility::VisibilityTracker::default();
+        let visibility = Arc::new(crate::handlers::visibility::VisibilityTracker::default());
         let visibility_state = state_manager.clone();
-        context.schedule_repeating_task(20, 20, move |server| {
-            visibility.reconcile(&server, &visibility_state);
+        scheduler::schedule_repeating_task(20, 20, move |server| {
+            let visibility = visibility.clone();
+            let visibility_state = visibility_state.clone();
+            async move { visibility.reconcile(&server, &visibility_state).await }
         });
 
         // Register commands
-        context.register_command(
-            commands::init_command_tree(state_manager.clone()),
-            "pumpkin_voice:command.voicechat",
-        );
+        context
+            .register_command(
+                commands::init_command_tree(state_manager.clone()),
+                "pumpkin_voice:command.voicechat".into(),
+            )
+            .await;
 
         tracing::info!("{}", crate::i18n::translate_str(locale, "plugin.loaded"));
         Ok(())

@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use pumpkin_plugin_api::{
     Server,
-    events::{EventData, EventHandler, PlayerHideEntityEvent, PlayerShowEntityEvent},
+    events::{EventHandler, EventRef, PlayerHideEntityEvent, PlayerShowEntityEvent},
 };
 
 use crate::net::sync::{send_player_state, send_remove_state};
@@ -36,7 +36,7 @@ impl VisibilityTracker {
         changes
     }
 
-    pub fn reconcile(&self, server: &Server, manager: &StateManager) {
+    pub async fn reconcile(&self, server: &Server, manager: &StateManager) {
         let states = manager.get_all_players_sync();
         let mut current = HashMap::new();
         for observer in server.get_all_players() {
@@ -63,10 +63,10 @@ impl VisibilityTracker {
             };
             if visible {
                 if let Some(state) = manager.get_player_sync(&owner) {
-                    send_player_state(&observer, manager, &state);
+                    send_player_state(&observer, manager, &state).await;
                 }
             } else {
-                send_remove_state(&observer, manager, owner);
+                send_remove_state(&observer, manager, owner).await;
             }
         }
     }
@@ -84,33 +84,25 @@ impl VisibilityHandler {
 }
 
 impl EventHandler<PlayerHideEntityEvent> for VisibilityHandler {
-    fn handle(
-        &self,
-        server: Server,
-        event: EventData<PlayerHideEntityEvent>,
-    ) -> EventData<PlayerHideEntityEvent> {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerHideEntityEvent>) {
+        let Ok(event) = event.get() else { return };
         if !event.cancelled
             && let Some(hidden_uuid) = self.changed_player_uuid(&server, event.entity_id)
         {
-            send_remove_state(&event.player, &self.state_manager, hidden_uuid);
+            send_remove_state(&event.player, &self.state_manager, hidden_uuid).await;
         }
-        event
     }
 }
 
 impl EventHandler<PlayerShowEntityEvent> for VisibilityHandler {
-    fn handle(
-        &self,
-        server: Server,
-        event: EventData<PlayerShowEntityEvent>,
-    ) -> EventData<PlayerShowEntityEvent> {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerShowEntityEvent>) {
+        let Ok(event) = event.get() else { return };
         if !event.cancelled
             && let Some(shown_uuid) = self.changed_player_uuid(&server, event.entity_id)
             && let Some(state) = self.state_manager.get_player_sync(&shown_uuid)
         {
-            send_player_state(&event.player, &self.state_manager, &state);
+            send_player_state(&event.player, &self.state_manager, &state).await;
         }
-        event
     }
 }
 
